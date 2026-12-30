@@ -1367,27 +1367,24 @@ TEST(OffsetSkipRepTest, RangeDeletionBorrowsHintTokenOnDuplicate) {
           (idle ? "true}" : "false}");
       std::unique_ptr<MemTable> mem(NewOffsetMemTable(&options, &wb, js));
       MemTablePostProcessInfo post;
-      auto add = [&](SequenceNumber seq, ValueType type, const Slice& key,
-                     const Slice& value, void** hint) {
-        return mem->Add(seq, type, key, value, nullptr, concurrent,
-                        concurrent ? &post : nullptr, hint);
-      };
+      auto* counters = concurrent ? &post : nullptr;
       // A standalone range deletion owns and parks its pin.
-      ASSERT_OK(add(1, kTypeRangeDeletion, "a", "c", nullptr));
+      ASSERT_OK(mem->AddRangeDel(1, "a", "c", nullptr, counters));
       void* hint = nullptr;
-      ASSERT_OK(add(2, kTypeValue, "z", "v1", &hint));
+      ASSERT_OK(mem->Add(2, kTypeValue, "z", "v1", nullptr, concurrent, counters, &hint));
       ASSERT_NE(hint, nullptr);
       // Both successful and duplicate range inserts must leave the borrowed
       // token acquired for the following hinted insert and FinishHint().
-      ASSERT_OK(add(3, kTypeRangeDeletion, "a", "d", &hint));
-      ASSERT_TRUE(add(3, kTypeRangeDeletion, "a", "d", &hint).IsTryAgain());
-      ASSERT_OK(add(4, kTypeValue, "zz", "v2", &hint));
-      ASSERT_OK(add(5, kTypeRangeDeletion, "a", "e", &hint));
-      ASSERT_OK(add(6, kTypeValue, "z", "v3", &hint));
+      const bool defer_flush_check = !concurrent;
+      ASSERT_OK(mem->AddRangeDel(3, "a", "d", nullptr, counters, defer_flush_check));
+      ASSERT_TRUE(mem->AddRangeDel(3, "a", "d", nullptr, counters, defer_flush_check).IsTryAgain());
+      ASSERT_OK(mem->Add(4, kTypeValue, "zz", "v2", nullptr, concurrent, counters, &hint));
+      ASSERT_OK(mem->AddRangeDel(5, "a", "e", nullptr, counters, defer_flush_check));
+      ASSERT_OK(mem->Add(6, kTypeValue, "z", "v3", nullptr, concurrent, counters, &hint));
       mem->FinishHint(hint);
       hint = nullptr;
       // The token can be acquired again after the hint releases it.
-      ASSERT_OK(add(7, kTypeRangeDeletion, "f", "h", nullptr));
+      ASSERT_OK(mem->AddRangeDel(7, "f", "h", nullptr, counters));
       std::string value;
       ASSERT_TRUE(MemGet(mem.get(), "z", 100, &value));
       ASSERT_EQ(value, "v3");

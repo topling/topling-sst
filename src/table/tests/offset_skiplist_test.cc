@@ -1344,6 +1344,7 @@ TEST(OffsetSkipRepTest, FinishHintParksWriterToken) {
   hint = nullptr;
   ASSERT_OK(mem->Add(3, kTypeValue, "k3", "v3", nullptr, true, &post, &hint));
   ASSERT_EQ(hint, first);
+  mem->BatchPostProcess(post);
   mem->FinishHint(hint);
   std::string value;
   ASSERT_TRUE(MemGet(mem.get(), "k1", 100, &value));
@@ -1385,6 +1386,9 @@ TEST(OffsetSkipRepTest, RangeDeletionBorrowsHintTokenOnDuplicate) {
       hint = nullptr;
       // The token can be acquired again after the hint releases it.
       ASSERT_OK(mem->AddRangeDel(7, "f", "h", nullptr, counters));
+      if (concurrent) {
+        mem->BatchPostProcess(post);
+      }
       std::string value;
       ASSERT_TRUE(MemGet(mem.get(), "z", 100, &value));
       ASSERT_EQ(value, "v3");
@@ -1454,6 +1458,7 @@ TEST(OffsetSkipRepTest, ConcurrentHintPerThread) {
           ASSERT_NE(hint, nullptr);
         }
       }
+      mem->BatchPostProcess(post);
       mem->FinishHint(hint);
     });
   }
@@ -1540,6 +1545,7 @@ TEST(OffsetSkipRepTest, ConcurrentSameUserKey) {
         ASSERT_OK(mem->Add(seq, kTypeValue, "shared", "v" + std::to_string(seq),
                            nullptr, true, &post));
       }
+      mem->BatchPostProcess(post);
     });
   }
   for (auto& th : threads) {
@@ -1575,6 +1581,7 @@ TEST(OffsetSkipRepTest, ConcurrentInsert) {
         std::string key = "k" + std::to_string(seq);
         ASSERT_OK(mem->Add(seq, kTypeValue, key, "v", nullptr, true, &post));
       }
+      mem->BatchPostProcess(post);
     });
   }
   for (auto& th : threads) {
@@ -1965,6 +1972,7 @@ TEST(OffsetSkipRepTest, ConcurrentOutOfOrderReadDuringWrite) {
         ASSERT_OK(mem->Add(seq, kTypeValue, "k", "v" + std::to_string(seq),
                            nullptr, true, &post));
       }
+      mem->BatchPostProcess(post);
     });
   }
   for (auto& th : writers) {
@@ -2525,9 +2533,13 @@ TEST(OffsetSkipRepTest, LogRef_InstanceTls_ReuseThread) {
     kv.fileno = 1;
     kv.wal_file = wal.get();
     MemTablePostProcessInfo post;
-    return m->Add(seq, kTypeValue, ukey,
-                  Slice(reinterpret_cast<const char*>(&kv), sizeof(kv)),
-                  nullptr, true, &post);
+    Status s = m->Add(seq, kTypeValue, ukey,
+                      Slice(reinterpret_cast<const char*>(&kv), sizeof(kv)),
+                      nullptr, true, &post);
+    if (s.ok()) {
+      m->BatchPostProcess(post);
+    }
+    return s;
   };
 
   std::mutex mu;
